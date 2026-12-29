@@ -75,3 +75,34 @@ Observations:
   the 10 s stop timeout, so `stop()` abandoned the queued chunks. The chunk in
   progress still finished and produced one last update. Python cannot interrupt
   a running inference call, so `stop()` waits at most for the current chunk.
+
+## Phase 3 checks (2026-12-29)
+
+### Window and live session
+
+`voxcribe-gui` was started with `VOXCRIBE_TRANSCRIPTION__MODEL_SIZE=tiny` and
+driven through the window controls.
+
+| Step | Observation |
+| --- | --- |
+| Open window | Idle state, Start enabled, Stop, Copy and Clear disabled, transcript placeholder shown |
+| Press Start Recording | Status changed to Recording with a red dot, Start disabled, Stop enabled. The window stayed responsive while the model loaded |
+| Speak-free ambient audio | Transcript lines appeared one chunk at a time, Copy became enabled, Clear stayed disabled while recording, language moved from Detecting to English |
+| Press Stop Recording | Processing indicator showed briefly, then Idle, Start enabled, Stop disabled, Clear enabled, transcript kept, message `Stopped. The transcript is ready to copy.` |
+| Close window | Process exited and the microphone was released (no process left running) |
+
+The ambient audio came from the room and the speakers, so the text mixed
+languages. No human speech was dictated into the window.
+
+### Persian and English rendering
+
+A small temporary script filled the transcript area with four lines (English,
+Persian, Persian with an English word, Persian followed by English) and saved
+the window as an image. The image showed English lines left aligned, Persian
+lines right aligned and in the correct letter forms, and the mixed words in
+logical order. The final period of a line that ends in English inside a Persian
+paragraph appeared at the left edge, as expected from the bidi rule.
+
+The offscreen Qt platform on this machine has no usable font database, so
+screenshots for visual checks were taken with the normal Windows platform.
+Automated tests check block direction only; they do not compare glyphs.
