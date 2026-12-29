@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QMessageBox
 
 from voxcribe.audio.capture import DeviceError
 from voxcribe.config.settings import AudioSettings, Settings
@@ -221,15 +220,11 @@ def test_clear_asks_for_confirmation_and_syncs_the_session(qtbot, monkeypatch):
     harness.window.stop_button.click()
     harness.wait_state(qtbot, AppState.IDLE)
 
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.No
-    )
+    monkeypatch.setattr(harness.window, "_confirm_clear", lambda: False)
     harness.window.clear_button.click()
     assert harness.window.transcript_view.transcript_text() == "chunk 0"
 
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes
-    )
+    monkeypatch.setattr(harness.window, "_confirm_clear", lambda: True)
     harness.window.clear_button.click()
     assert harness.window.transcript_view.transcript_text() == ""
     assert not harness.window.copy_button.isEnabled()

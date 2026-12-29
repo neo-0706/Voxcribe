@@ -91,6 +91,16 @@ QPushButton#stopButton {
 QPushButton#stopButton:hover:enabled {
     background: #fdf1f1;
 }
+QMessageBox {
+    background: #ffffff;
+}
+QMessageBox QLabel {
+    color: #1c2430;
+    background: transparent;
+}
+QMessageBox QPushButton {
+    min-width: 96px;
+}
 #messageLabel {
     color: #475569;
 }

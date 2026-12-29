@@ -204,18 +204,27 @@ class MainWindow(QMainWindow):
         if not text:
             self._show_message("The transcript is already empty.", False)
             return
-        answer = QMessageBox.question(
-            self,
-            "Clear transcript",
-            "Delete the whole transcript? This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer is not QMessageBox.StandardButton.Yes:
+        if not self._confirm_clear():
             return
         self.transcript_view.clear()
         self._controller.clear_transcript()
         self._refresh_actions()
+
+    def _confirm_clear(self) -> bool:
+        """Ask with a light dialog that stays readable on every system theme."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Clear transcript")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText("Clear the whole transcript?")
+        box.setInformativeText("This cannot be undone.")
+        delete_button = box.addButton("Clear transcript", QMessageBox.ButtonRole.DestructiveRole)
+        keep_button = box.addButton("Keep transcript", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(keep_button)
+        box.setEscapeButton(keep_button)
+        result = {"clear": False}
+        delete_button.clicked.connect(lambda: result.update(clear=True))
+        box.exec()
+        return bool(result["clear"])
 
     # -- pipeline signals ------------------------------------------------------
 
