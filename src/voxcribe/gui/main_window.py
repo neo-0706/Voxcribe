@@ -7,6 +7,7 @@ import logging
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -51,6 +52,7 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self._build_header())
         layout.addWidget(self._build_controls())
+        layout.addWidget(self._build_settings_row())
         layout.addWidget(self._build_status_card())
         layout.addWidget(self._build_transcript_card(), stretch=1)
         self._message_label = QLabel("Press Start Recording to begin.")
@@ -63,6 +65,7 @@ class MainWindow(QMainWindow):
         controller.transcript_added.connect(self._on_transcript_added)
         controller.language_changed.connect(self._on_language_changed)
         controller.processing_changed.connect(self._on_processing_changed)
+        controller.metrics_changed.connect(self._on_metrics)
         controller.message.connect(self._show_message)
 
         self._apply_state(controller.state)
@@ -120,6 +123,50 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.clear_button)
         return row
 
+    def _build_settings_row(self) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
+        settings = self._controller.settings.transcription
+        models = ["tiny", "base", "small", "medium"]
+        if settings.model_size not in models:
+            models.insert(0, settings.model_size)
+
+        model_label = QLabel("Model")
+        model_label.setObjectName("statusCaption")
+        self.model_combo = QComboBox()
+        self.model_combo.addItems(models)
+        self.model_combo.setCurrentText(settings.model_size)
+        self.model_combo.setToolTip(
+            "Whisper model size. Larger models are slower and usually more accurate. "
+            "The change applies to the next recording."
+        )
+        self.model_combo.currentTextChanged.connect(self._on_model_changed)
+
+        language_label = QLabel("Language")
+        language_label.setObjectName("statusCaption")
+        self.language_combo = QComboBox()
+        self.language_combo.addItem("Automatic", "auto")
+        self.language_combo.addItem("English", "en")
+        self.language_combo.addItem("Persian", "fa")
+        index = self.language_combo.findData(settings.language or "auto")
+        self.language_combo.setCurrentIndex(max(0, index))
+        self.language_combo.setToolTip(
+            "Spoken language. Automatic detection handles both languages. "
+            "A fixed language can improve accuracy. The change applies to the next recording."
+        )
+        self.language_combo.currentIndexChanged.connect(self._on_language_mode_changed)
+
+        layout.addWidget(model_label)
+        layout.addWidget(self.model_combo)
+        layout.addSpacing(16)
+        layout.addWidget(language_label)
+        layout.addWidget(self.language_combo)
+        layout.addStretch(1)
+        return row
+
     def _build_status_card(self) -> QWidget:
         card = QWidget()
         card.setObjectName("statusCard")
@@ -136,10 +183,13 @@ class MainWindow(QMainWindow):
         self._language_dot, self._language_value, language_group = self._status_group(
             "Detected language"
         )
+        self._delay_dot, self._delay_value, delay_group = self._status_group("Pipeline delay")
+        self._delay_value.setText("Idle")
 
         layout.addWidget(recording_group)
         layout.addWidget(processing_group)
         layout.addWidget(language_group)
+        layout.addWidget(delay_group)
         layout.addStretch(1)
         return card
 
@@ -243,6 +293,44 @@ class MainWindow(QMainWindow):
         self._processing_value.setText("Processing audio" if processing else "Idle")
         self._paint_dot(self._processing_dot, "processing" if processing else "idle")
 
+    def _on_metrics(self, backlog_seconds: float, queue_depth: int) -> None:
+        if not self._controller.state.is_active:
+            self._delay_value.setText("Idle")
+            self._paint_dot(self._delay_dot, "idle")
+            return
+        if queue_depth <= 0 and backlog_seconds <= 0:
+            self._delay_value.setText("On time")
+            self._paint_dot(self._delay_dot, "idle")
+            return
+        self._delay_value.setText(f"{backlog_seconds:.1f} s behind")
+        self._paint_dot(self._delay_dot, "processing")
+
+    def _on_model_changed(self, text: str) -> None:
+        if self._controller.apply_recognition_settings(model_size=text):
+            return
+        self._sync_settings_controls()
+
+    def _on_language_mode_changed(self, index: int) -> None:
+        code = self.language_combo.itemData(index) or "auto"
+        if self._controller.apply_recognition_settings(language=code):
+            return
+        self._sync_settings_controls()
+
+    def _sync_settings_controls(self) -> None:
+        """Put the combos back in line with the controller settings."""
+        settings = self._controller.settings.transcription
+        self.model_combo.blockSignals(True)
+        model_index = self.model_combo.findText(settings.model_size)
+        if model_index >= 0:
+            self.model_combo.setCurrentIndex(model_index)
+        self.model_combo.blockSignals(False)
+
+        self.language_combo.blockSignals(True)
+        language_index = self.language_combo.findData(settings.language or "auto")
+        if language_index >= 0:
+            self.language_combo.setCurrentIndex(language_index)
+        self.language_combo.blockSignals(False)
+
     def _apply_state(self, state: AppState) -> None:
         self._state = state
         self._recording_value.setText(STATE_LABELS[state])
@@ -250,6 +338,8 @@ class MainWindow(QMainWindow):
         self._paint_dot(self._recording_dot, tone)
         if not state.is_active:
             self._on_processing_changed(False)
+            self._delay_value.setText("Idle")
+            self._paint_dot(self._delay_dot, "idle")
         self._refresh_actions()
 
     def _refresh_actions(self) -> None:
@@ -259,6 +349,8 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(state.is_active and state is not AppState.STOPPING)
         self.copy_button.setEnabled(has_text)
         self.clear_button.setEnabled(has_text and not state.is_active)
+        self.model_combo.setEnabled(not state.is_active)
+        self.language_combo.setEnabled(not state.is_active)
 
     def _show_message(self, text: str, is_error: bool) -> None:
         self._message_label.setText(text)

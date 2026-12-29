@@ -18,7 +18,7 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 
-from voxcribe.config.settings import Settings
+from voxcribe.config.settings import LANGUAGE_CHOICES, Settings
 from voxcribe.core.events import (
     RecognitionError,
     RecognitionStarted,
@@ -60,6 +60,7 @@ class GuiController(QObject):
     transcript_added = Signal(str, str)
     language_changed = Signal(str)
     processing_changed = Signal(bool)
+    metrics_changed = Signal(float, int)
     message = Signal(str, bool)
 
     def __init__(
@@ -71,6 +72,7 @@ class GuiController(QObject):
     ) -> None:
         super().__init__(parent)
         self._settings = settings
+        self._owns_engine = engine is None
         self._engine = engine or FasterWhisperEngine(settings.transcription)
         self._capture_factory = capture_factory
         self._state = AppState.IDLE
@@ -102,6 +104,56 @@ class GuiController(QObject):
     @property
     def language(self) -> str:
         return self._language
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
+    @property
+    def engine(self) -> TranscriptionEngine:
+        return self._engine
+
+    @property
+    def owns_engine(self) -> bool:
+        """True when the controller created the engine and may replace it."""
+        return self._owns_engine
+
+    def apply_recognition_settings(
+        self,
+        *,
+        model_size: str | None = None,
+        language: str | None = None,
+    ) -> bool:
+        """Change recognition settings for the next recording.
+
+        Ignored while a recording is active. ``language`` accepts ``auto``, ``fa``
+        or ``en``. A model change replaces the engine only when the controller
+        created it, so an injected engine (tests, tools) stays in place.
+        """
+        if self._closed or self._state.is_active:
+            return False
+        changed = False
+        if model_size is not None:
+            normalized_model = model_size.strip()
+            if normalized_model and normalized_model != self._settings.transcription.model_size:
+                self._settings.transcription.model_size = normalized_model
+                if self._owns_engine:
+                    self._engine = FasterWhisperEngine(self._settings.transcription)
+                changed = True
+        if language is not None:
+            normalized_language = language.strip().lower()
+            if normalized_language in ("", "auto"):
+                value: str | None = None
+            elif normalized_language in LANGUAGE_CHOICES:
+                value = normalized_language
+            else:
+                raise ValueError(f"unsupported language {language!r}")
+            if value != self._settings.transcription.language:
+                self._settings.transcription.language = value
+                changed = True
+        if changed:
+            self.message.emit("Recognition settings apply to the next recording.", False)
+        return True
 
     @property
     def session(self) -> TranscriptionSession | None:
@@ -212,6 +264,7 @@ class GuiController(QObject):
         elif isinstance(event, TranscriptUpdate):
             self._set_pending(max(0, self._pending_chunks - 1))
             self.transcript_added.emit(event.text, event.language)
+            self.metrics_changed.emit(event.backlog_seconds, event.queue_depth)
             if event.language != self._language:
                 self._language = event.language
                 self.language_changed.emit(self._language)
@@ -243,6 +296,7 @@ class GuiController(QObject):
         elif state is SessionState.STOPPED:
             self._set_pending(0)
             self._error_visible = False
+            self.metrics_changed.emit(0.0, 0)
             self._set_state(AppState.IDLE)
             self.message.emit("Stopped. The transcript is ready to copy.", False)
         elif state is SessionState.FAILED:

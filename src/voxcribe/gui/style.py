@@ -91,6 +91,25 @@ QPushButton#stopButton {
 QPushButton#stopButton:hover:enabled {
     background: #fdf1f1;
 }
+QComboBox {
+    background: #ffffff;
+    color: #1c2430;
+    border: 1px solid #cfd6df;
+    border-radius: 8px;
+    padding: 6px 10px;
+    min-width: 90px;
+}
+QComboBox:disabled {
+    color: #9aa4b1;
+    background: #f2f4f7;
+    border-color: #e3e7ed;
+}
+QComboBox QAbstractItemView {
+    background: #ffffff;
+    color: #1c2430;
+    selection-background-color: #cfe0ff;
+    selection-color: #14213d;
+}
 QMessageBox {
     background: #ffffff;
 }

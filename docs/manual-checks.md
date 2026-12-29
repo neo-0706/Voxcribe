@@ -106,3 +106,41 @@ paragraph appeared at the left edge, as expected from the bidi rule.
 The offscreen Qt platform on this machine has no usable font database, so
 screenshots for visual checks were taken with the normal Windows platform.
 Automated tests check block direction only; they do not compare glyphs.
+
+## Phase 4 checks (2026-12-29)
+
+### Automated quality measurement
+
+A 42-second Windows text-to-speech English sample was transcribed with model
+`tiny`, CPU, beam size 5, through `TranscriptionHarness` (the same engine,
+chunker, tracker and transcript rules as the live pipeline). The reference text
+had 99 words. Word error rate (WER) used the tool's normalization.
+
+| Chunk | Overlap | Prompt | WER | Wall | Inference |
+| --- | --- | --- | --- | --- | --- |
+| 4.0 s | 0.0 s | off | 0.040 | 18.4 s | 16.6 s |
+| 4.0 s | 1.0 s | off | 0.232 | 24.1 s | 22.7 s |
+| 3.0 s | 0.75 s | off | 0.202 | 33.1 s | 30.3 s |
+| 2.0 s | 0.5 s | off | 0.182 | 49.3 s | 47.5 s |
+| 4.0 s | 0.0 s | on | 0.040 | 19.9 s | 18.5 s |
+| 6.0 s | 0.0 s | on | 0.091 | 15.8 s | 14.4 s |
+
+The run exposed one real defect: `TranscriptionHarness.transcribe_samples`
+pushed the whole file before reading the queue, so files longer than
+`max_pending_chunks * chunk_seconds` lost chunks silently (9 of 11 in the first
+run). The harness now pushes capture-sized blocks and transcribes chunks while
+audio is still arriving; a test checks that a long file reaches the engine
+complete even with `max_pending_chunks=1`.
+
+### What was not measured
+
+- No Persian sample was recorded for this phase, so Persian WER is not measured.
+  The script fallback is covered by unit tests only (unsupported audio detection
+  `vi`/`ja` plus Persian-script text gives `fa`).
+- No mixed-language recording was made. The majority-script rule and the switch
+  confirmations are covered by unit tests.
+- The window's new model and language selectors and the "Pipeline delay" status
+  were checked by the automated GUI tests, not by hand.
+
+Text-to-speech audio is clean and single-speaker. It is a fair basis for
+comparing settings, not for claiming real-world accuracy.

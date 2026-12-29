@@ -1,6 +1,7 @@
 import threading
 
 import numpy as np
+import pytest
 
 from voxcribe.audio.buffer import AudioChunker
 from voxcribe.config.settings import AudioSettings, Settings
@@ -26,13 +27,15 @@ class FakeEngine:
         self._load_error = load_error
         self.load_calls = 0
         self.calls = 0
+        self.prompts: list[str | None] = []
 
     def load(self):
         self.load_calls += 1
         if self._load_error is not None:
             raise self._load_error
 
-    def transcribe(self, audio, sample_rate, language=None):
+    def transcribe(self, audio, sample_rate, language=None, prompt=None):
+        self.prompts.append(prompt)
         index = self.calls
         self.calls += 1
         if self._error is not None:
@@ -42,14 +45,14 @@ class FakeEngine:
         return TranscriptionResult(text=f"chunk {index}", language="en", language_probability=0.9)
 
 
-def settings(**audio):
+def settings(transcription=None, **audio):
     return Settings(
         audio=AudioSettings(**{"sample_rate": SAMPLE_RATE, "chunk_seconds": 1.0, **audio}),
-        transcription={"model_size": "tiny"},
+        transcription=transcription or {"model_size": "tiny"},
     )
 
 
-def make_worker(engine, chunker=None, tracker=None, on_fatal=None):
+def make_worker(engine, chunker=None, tracker=None, on_fatal=None, settings_obj=None):
     chunker = chunker or AudioChunker(sample_rate=SAMPLE_RATE, chunk_seconds=1.0)
     bus = EventBus()
     events: list[object] = []
@@ -60,7 +63,7 @@ def make_worker(engine, chunker=None, tracker=None, on_fatal=None):
         chunker=chunker,
         engine=engine,
         bus=bus,
-        settings=settings(),
+        settings=settings_obj or settings(),
         transcript=transcript,
         language_tracker=tracker or LanguageTracker(),
         sample_rate=SAMPLE_RATE,
@@ -112,7 +115,7 @@ def test_chunk_failure_is_reported_and_processing_continues():
 
 def test_failed_chunk_does_not_stop_later_chunks():
     class FlakyEngine(FakeEngine):
-        def transcribe(self, audio, sample_rate, language=None):
+        def transcribe(self, audio, sample_rate, language=None, prompt=None):
             index = self.calls
             super().transcribe(audio, sample_rate, language)
             if index == 1:
@@ -237,6 +240,69 @@ def test_aborted_worker_does_not_process_queued_chunks():
 
     assert worker.chunks_processed == 0
     assert not any(isinstance(e, TranscriptUpdate) for e in events)
+
+
+def test_context_prompt_carries_the_previous_transcript():
+    engine = FakeEngine()
+    worker, chunker, _, _ = make_worker(
+        engine, settings_obj=settings(transcription={"model_size": "tiny", "context_prompt": True})
+    )
+    push_chunks(chunker, 2)
+    chunker.close()
+
+    worker.start()
+    assert worker.join(5)
+
+    assert engine.prompts[0] is None
+    assert engine.prompts[1] == "chunk 0"
+
+
+def test_context_prompt_can_be_disabled():
+    engine = FakeEngine()
+    worker, chunker, _, _ = make_worker(
+        engine,
+        settings_obj=settings(transcription={"model_size": "tiny", "context_prompt": False}),
+    )
+    push_chunks(chunker, 2)
+    chunker.close()
+
+    worker.start()
+    assert worker.join(5)
+
+    assert engine.prompts == [None, None]
+
+
+def test_silent_chunks_are_skipped_without_inference():
+    engine = FakeEngine()
+    chunker = AudioChunker(sample_rate=SAMPLE_RATE, chunk_seconds=1.0)
+    chunker.push(np.zeros(SAMPLE_RATE, dtype=np.float32))
+    push_chunks(chunker, 1)
+    chunker.close()
+
+    worker, _, transcript, events = make_worker(engine, chunker=chunker)
+    worker.start()
+    assert worker.join(5)
+
+    assert worker.chunks_silent == 1
+    assert engine.calls == 1
+    assert worker.chunks_processed == 1
+    assert transcript.text == "chunk 0"
+    assert [event.sequence for event in events if isinstance(event, RecognitionStarted)] == [0]
+
+
+def test_updates_report_queue_depth_and_backlog():
+    chunker = AudioChunker(sample_rate=SAMPLE_RATE, chunk_seconds=1.0, max_pending_chunks=8)
+    push_chunks(chunker, 4)
+    chunker.close()
+
+    worker, _, _, events = make_worker(FakeEngine(), chunker=chunker)
+    worker.start()
+    assert worker.join(5)
+
+    updates = [event for event in events if isinstance(event, TranscriptUpdate)]
+    assert updates[0].queue_depth == 3
+    assert updates[0].backlog_seconds == pytest.approx(3.0)
+    assert updates[0].language_certain is True
 
 
 def test_dropped_chunks_are_reported_in_updates():

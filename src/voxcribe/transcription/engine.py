@@ -64,6 +64,7 @@ class TranscriptionEngine(Protocol):
         audio: np.ndarray,
         sample_rate: int,
         language: str | None = None,
+        prompt: str | None = None,
     ) -> TranscriptionResult: ...
 
 
@@ -119,8 +120,15 @@ class FasterWhisperEngine:
         audio: np.ndarray,
         sample_rate: int,
         language: str | None = None,
+        prompt: str | None = None,
     ) -> TranscriptionResult:
-        """Transcribe one chunk of mono ``float32`` audio."""
+        """Transcribe one chunk of mono ``float32`` audio.
+
+        ``prompt`` is optional earlier text. Faster-Whisper uses it as
+        ``initial_prompt`` so that the decoder continues the same sentence and
+        keeps vocabulary across chunk boundaries. It is context, not
+        translation, and it can bias the output; see the README limitations.
+        """
         if sample_rate <= 0:
             raise InferenceError("sample_rate must be positive")
         audio = prepare_audio(audio)
@@ -128,7 +136,7 @@ class FasterWhisperEngine:
             raise InferenceError("cannot transcribe empty audio")
 
         requested_language = language if language is not None else self._settings.language
-        if is_silent(audio):
+        if is_silent(audio, self._settings.silence_rms_threshold):
             logger.debug("skipping silent chunk of %s samples", audio.size)
             return TranscriptionResult(
                 text="",
@@ -145,6 +153,7 @@ class FasterWhisperEngine:
                     language=requested_language,
                     beam_size=self._settings.beam_size,
                     vad_filter=True,
+                    initial_prompt=(prompt or None),
                 )
                 segments = tuple(
                     TranscriptionSegment(
