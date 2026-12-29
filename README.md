@@ -3,10 +3,9 @@
 Voxcribe turns live microphone speech into text on your own computer. It
 supports Persian and English, with automatic language detection.
 
-This repository is at **Phase 2: Live Transcription Pipeline**. There is no
-desktop window yet. A live session captures audio, chunks it, transcribes the
-chunks in a background worker, and emits transcript and status events through a
-small command line harness.
+This repository is at **Phase 3: Desktop GUI**. A PySide6 window starts and
+stops the live pipeline, shows the transcript while you speak, and copies it to
+the clipboard. The command line harness from Phase 2 is still available.
 
 ## Requirements
 
@@ -28,6 +27,10 @@ Recognition runs locally. Voxcribe sends no audio to a cloud service.
 ## Use
 
 ```bash
+voxcribe-gui                     # open the desktop window
+voxcribe gui                     # same window, with the usual options
+python -m voxcribe.gui           # same window
+
 voxcribe devices                 # list microphones
 voxcribe mic                     # live transcription until Ctrl+C
 voxcribe mic --seconds 15        # live transcription for 15 seconds
@@ -38,6 +41,58 @@ python -m voxcribe mic           # same as the console script
 
 Leave out `--language` to use automatic detection. In live mode each chunk is
 printed as `[language] text`.
+
+## Desktop window
+
+`voxcribe-gui` opens one window with:
+
+- Start Recording, Stop Recording, Copy Transcript and Clear Transcript.
+- Recording status, audio processing status and detected language.
+- A large read-only transcript area. Text is selectable, and chunks are
+  appended as they arrive.
+- One message line for progress and errors in plain language. Details go to the
+  log.
+
+The window does not record on its own. Press Start Recording to begin. Model
+loading happens on the pipeline worker thread, so the window stays responsive.
+Closing the window stops the recording and releases the microphone.
+
+### GUI threading
+
+The window never runs audio capture or recognition itself:
+
+```
+GuiController  --start/stop on a 1-thread pool-->  TranscriptionSession
+      ^                                                   |
+      |  queued Qt signal (worker thread -> main thread)  |
+      +----------------- events from EventBus -----------+
+```
+
+- `GuiController` creates a fresh `TranscriptionSession` for each recording and
+  subscribes to its events.
+- The listener only emits a Qt signal. The controller handles it on the main
+  thread, updates state, and emits plain signals that the window renders.
+- One recording at a time. Start and Stop are disabled in states where they do
+  not apply, and rapid clicks are ignored by the controller too.
+- Stop runs on the pool thread because it can wait for the last chunk.
+
+### Persian and English in the transcript
+
+Each chunk is one paragraph in `QPlainTextEdit`. Paragraph direction comes from
+first strong letter of the chunk text, with the detected language as a
+fallback. Persian paragraphs are right to left and English paragraphs are left
+to right. Inside a paragraph Qt applies the Unicode bidirectional algorithm, so
+mixed words stay in order.
+
+Limitation: direction is chosen per chunk, not per word. Persian and English
+sentences inside one chunk are laid out by the bidi rule from the paragraph
+direction. Punctuation at the end of an English phrase inside a Persian
+paragraph can appear on the left, which is normal bidi behaviour.
+
+To change the model or language for the window, set the same environment
+variables as the CLI, for example `VOXCRIBE_TRANSCRIPTION__MODEL_SIZE=tiny` or
+`VOXCRIBE_TRANSCRIPTION__LANGUAGE=fa`, or pass `--model` and `--language` to
+`voxcribe gui`.
 
 ## How the live pipeline works
 
@@ -149,6 +204,8 @@ src/voxcribe/
     transcription/  engine.py (Faster-Whisper), language.py (stabilization)
     core/           session.py, worker.py, events.py, transcript.py,
                     harness.py, audio_io.py
+    gui/            app.py, main_window.py, controller.py, transcript_view.py,
+                    state.py, messages.py, style.py
     config/         settings.py, logging.py
     cli.py
 tests/unit/         fast tests, no microphone and no model download
@@ -165,7 +222,8 @@ ruff format --check .
 ```
 
 Unit tests use a fake microphone, a fake engine and in-memory audio, so they
-need no hardware and no network.
+need no hardware and no network. GUI tests run with Qt's offscreen platform
+(`QT_QPA_PLATFORM=offscreen`, set in `tests/conftest.py`).
 
 ## Manual checks
 
@@ -180,6 +238,16 @@ results are in `docs/manual-checks.md`.
 
 The first run downloads the model (about 500 MB for `small`). Later runs use the
 cache.
+
+## Known limitations (Phase 3)
+
+- The window has no settings screen. Change the model and language through
+  environment variables or `voxcribe gui --model ... --language fa`.
+- Transcript direction is chosen per chunk, not per word (see above).
+- There is no partial text and no undo after Clear; Clear asks once.
+- One session runs at a time and there is no history of past recordings.
+- The model loads when the first recording starts, so the first chunk waits for
+  the load. Later recordings reuse the loaded model.
 
 ## Known limitations (Phase 2)
 

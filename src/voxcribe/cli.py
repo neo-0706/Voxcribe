@@ -59,6 +59,9 @@ def _build_parser() -> argparse.ArgumentParser:
     microphone.add_argument("--seconds", type=float, help="Stop automatically after N seconds.")
     _add_common_options(microphone, after_command=True)
 
+    gui = subparsers.add_parser("gui", help="Open the desktop window.")
+    _add_common_options(gui, after_command=True)
+
     subparsers.add_parser("devices", help="List input devices.")
     return parser
 
@@ -98,6 +101,11 @@ def main(argv: list[str] | None = None) -> int:
         for device in devices:
             print(f"{device.index}: {device.name} ({device.max_input_channels} ch)")
         return 0
+
+    if args.command == "gui":
+        from voxcribe.gui.app import run_gui
+
+        return run_gui(settings)
 
     engine = FasterWhisperEngine(settings.transcription)
     harness = TranscriptionHarness(settings, engine)
