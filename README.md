@@ -3,9 +3,12 @@
 Voxcribe turns live microphone speech into text on your own computer. It
 supports Persian and English, with automatic language detection.
 
-This repository is at **Phase 3: Desktop GUI**. A PySide6 window starts and
-stops the live pipeline, shows the transcript while you speak, and copies it to
-the clipboard. The command line harness from Phase 2 is still available.
+This repository is at **Phase 4: Language Intelligence**. A PySide6 window
+starts and stops the live pipeline, shows the transcript while you speak, and
+copies it to the clipboard. Phase 4 adds script-assisted language detection,
+silence skipping, pipeline delay diagnostics, model and language choices in the
+window, and a quality evaluation tool. The command line harness from Phase 2 is
+still available.
 
 ## Requirements
 
@@ -47,7 +50,10 @@ printed as `[language] text`.
 `voxcribe-gui` opens one window with:
 
 - Start Recording, Stop Recording, Copy Transcript and Clear Transcript.
-- Recording status, audio processing status and detected language.
+- Model and language choices. They apply to the next recording and are locked
+  while a recording runs.
+- Recording status, audio processing status, detected language and pipeline
+  delay. The delay shows how much queued audio waits behind the model.
 - A large read-only transcript area. Text is selectable, and chunks are
   appended as they arrive.
 - One message line for progress and errors in plain language. Details go to the
@@ -155,18 +161,27 @@ to the Qt main thread with a queued signal.
 ### Language detection
 
 Whisper detects a language for each chunk. `LanguageTracker` keeps the reported
-language steady:
+language steady and adds script evidence from the recognized text:
 
-- A configured language (`fa` or `en`) always wins and is also passed to the
-  model.
+- A configured language (`fa` or `en`) always wins and is passed to the model.
 - In automatic mode only supported languages (`fa`, `en`) can set the language.
-- A chunk must have at least `language_min_chunk_seconds` of audio and at least
-  `language_min_probability` confidence to change the language.
+- When the model reports an unsupported language (for example `ar` or `vi` for
+  Persian speech), the script of the text decides: Latin letters give `en`, and
+  Arabic-script letters give `fa`.
+- A chunk must have at least `language_min_chunk_seconds` of audio and, for an
+  audio detection, at least `language_min_probability` confidence to set or
+  change the language.
 - A change needs `language_switch_confirmations` reliable chunks in a row.
+- Until a reliable chunk locks the language, the reported language is
+  `unknown`, and the window shows "Detecting".
 
-`TranscriptUpdate.language` is the stabilized language;
-`TranscriptUpdate.detected_language` is the raw result for that chunk. This is
-chunk-level detection, not word-level mixed-language detection.
+`TranscriptUpdate.language` is the stabilized language,
+`TranscriptUpdate.detected_language` is the raw result for that chunk, and
+`TranscriptUpdate.language_certain` is false until the language is locked. The
+script fallback is chunk-level evidence, not word-level detection: a Persian
+sentence with English technical terms is still reported as one language, chosen
+by the majority script. The model itself still decodes the whole chunk in one
+language; Whisper cannot reliably tag each word.
 
 ## Configuration
 
@@ -191,6 +206,9 @@ Settings come from environment variables with the `VOXCRIBE_` prefix, or from a
 | `VOXCRIBE_TRANSCRIPTION__LANGUAGE_MIN_PROBABILITY` | `0.6` | Confidence needed to change language |
 | `VOXCRIBE_TRANSCRIPTION__LANGUAGE_MIN_CHUNK_SECONDS` | `1.0` | Audio needed to change language |
 | `VOXCRIBE_TRANSCRIPTION__LANGUAGE_SWITCH_CONFIRMATIONS` | `2` | Agreeing chunks before a switch |
+| `VOXCRIBE_TRANSCRIPTION__CONTEXT_PROMPT` | `false` | Give the previous transcript as context to the next chunk |
+| `VOXCRIBE_TRANSCRIPTION__CONTEXT_PROMPT_CHARS` | `200` | Maximum context characters |
+| `VOXCRIBE_TRANSCRIPTION__SILENCE_RMS_THRESHOLD` | `0.0005` | Chunks quieter than this are skipped without inference |
 | `VOXCRIBE_LOGGING__LEVEL` | `INFO` | Log level |
 | `VOXCRIBE_LOGGING__FORMAT` | `text` | `text` or `json` |
 
@@ -210,7 +228,8 @@ src/voxcribe/
     cli.py
 tests/unit/         fast tests, no microphone and no model download
 tests/integration/  pipeline wiring and opt-in real-model checks
-docs/               SRS.md, manual-checks.md
+tools/              evaluate_quality.py (WER and timing, manual use only)
+docs/               SRS.md, manual-checks.md, evaluation.md
 ```
 
 ## Tests and checks
@@ -239,10 +258,44 @@ results are in `docs/manual-checks.md`.
 The first run downloads the model (about 500 MB for `small`). Later runs use the
 cache.
 
+## Phase 4 recognition behavior
+
+### Chunking, silence and delay
+
+- Chunks are 4 seconds with no overlap by default. A measured check on a
+  42-second English sample showed that overlap raised the word error rate from
+  0.040 to 0.232, because the model rewrote the repeated audio. Smaller chunks
+  were also worse and slower. See `docs/evaluation.md`.
+- The transcript keeps the de-duplication rule from Phase 2: a repeated suffix
+  and prefix at the chunk boundary is removed once.
+- Chunks quieter than `silence_rms_threshold` are skipped before inference. A
+  pause does not end the session, and the next speech chunk is still processed.
+- Each update carries `queue_depth` and `backlog_seconds`. The window shows them
+  as "Pipeline delay". When the audio queue is full, the oldest chunk is dropped
+  and the count is reported; audio capture is never blocked.
+- The context prompt (`context_prompt`) sends the tail of the transcript to the
+  model as `initial_prompt`. It is off by default because the measured sample
+  showed no WER gain. It can help continuation and technical terms, and it can
+  also bias the output.
+
+## Known limitations (Phase 4)
+
+- Language is reported per chunk, not per word. Mixed speech keeps the language
+  of the previous reliable chunks until the switch confirmations agree.
+- Persian and Arabic share a script, so the script fallback reports `fa` for an
+  Arabic-script text even if the speaker used Arabic.
+- A fixed language can improve speed and accuracy, but it also stops detection
+  of the other language for that recording.
+- The delay indicator uses the number of queued chunks, so it is an estimate in
+  whole chunks, not in milliseconds.
+- The quality evaluation uses one text-to-speech English sample. Persian and
+  mixed-language words were not measured automatically.
+
 ## Known limitations (Phase 3)
 
-- The window has no settings screen. Change the model and language through
-  environment variables or `voxcribe gui --model ... --language fa`.
+- The window has only two recognition settings (model and language). Chunk size,
+  overlap and the other low-level options need environment variables or
+  `voxcribe gui --model ... --language fa`.
 - Transcript direction is chosen per chunk, not per word (see above).
 - There is no partial text and no undo after Clear; Clear asks once.
 - One session runs at a time and there is no history of past recordings.
