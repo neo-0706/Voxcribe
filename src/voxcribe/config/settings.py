@@ -72,6 +72,24 @@ class TranscriptionSettings(BaseModel):
     download_root: str | None = Field(
         default=None, description="Directory that caches downloaded models."
     )
+    language_min_probability: float = Field(
+        default=0.6,
+        ge=0.0,
+        le=1.0,
+        description="Minimum detection confidence before a chunk can change the language.",
+    )
+    language_min_chunk_seconds: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=30.0,
+        description="Minimum chunk audio before a chunk can change the language.",
+    )
+    language_switch_confirmations: int = Field(
+        default=2,
+        ge=1,
+        le=10,
+        description="Reliable chunks that must agree before the reported language changes.",
+    )
 
     @field_validator("language")
     @classmethod

@@ -8,17 +8,18 @@ stays real-time instead of blocking.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import queue
 import threading
+import time
 from collections.abc import Iterable
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
-_CLOSED = object()
+# Blocking reads wake at least this often so that close() is noticed quickly.
+_POLL_SECONDS = 0.05
 
 
 class AudioChunker:
@@ -67,6 +68,11 @@ class AudioChunker:
         return self._dropped_chunks
 
     @property
+    def is_closed(self) -> bool:
+        """True after :meth:`close`; no new audio is accepted."""
+        return self._closed
+
+    @property
     def pending_chunks(self) -> int:
         """Number of chunks waiting to be consumed."""
         return self._queue.qsize()
@@ -97,15 +103,30 @@ class AudioChunker:
                 self._publish(chunk)
 
     def get(self, timeout: float | None = None) -> np.ndarray | None:
-        """Return the next chunk, or ``None`` on timeout or after close."""
-        try:
-            item = self._queue.get(block=timeout is not None, timeout=timeout)
-        except queue.Empty:
-            return None
-        if item is _CLOSED:
-            self._requeue_closed_marker()
-            return None
-        return item  # type: ignore[return-value]
+        """Return the next chunk, or ``None`` on timeout or after close.
+
+        After :meth:`close` every queued chunk is still returned once; then the
+        call returns ``None``. A blocking read wakes at least every 50 ms, so a
+        close never leaves a consumer waiting forever.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            if self._closed and self._queue.empty():
+                return None
+            if deadline is None:
+                wait = _POLL_SECONDS
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    try:
+                        return self._queue.get_nowait()
+                    except queue.Empty:
+                        return None
+                wait = min(_POLL_SECONDS, remaining)
+            try:
+                return self._queue.get(timeout=wait)
+            except queue.Empty:
+                continue
 
     def drain(self) -> list[np.ndarray]:
         """Return every queued chunk without waiting."""
@@ -125,13 +146,24 @@ class AudioChunker:
             self._buffer = np.empty(0, dtype=np.float32)
         return tail
 
-    def close(self) -> None:
-        """Stop accepting audio and wake waiting consumers."""
+    def close(self, discard_pending: bool = False) -> None:
+        """Stop accepting audio and wake waiting consumers.
+
+        With ``discard_pending=True`` the queued chunks are thrown away, so a
+        consumer finishes the chunk it holds and then stops. Otherwise every
+        queued chunk is still delivered once.
+        """
         with self._lock:
             if self._closed:
                 return
             self._closed = True
-        self._requeue_closed_marker(force=True)
+            self._buffer = np.empty(0, dtype=np.float32)
+        if discard_pending:
+            while not self._queue.empty():
+                try:
+                    self._queue.get_nowait()
+                except queue.Empty:
+                    break
 
     def reset(self) -> None:
         """Drop buffered and queued audio, then accept audio again."""
@@ -159,15 +191,3 @@ class AudioChunker:
                     "audio chunk queue full; dropped one chunk (total dropped=%s)",
                     self._dropped_chunks,
                 )
-
-    def _requeue_closed_marker(self, force: bool = False) -> None:
-        try:
-            self._queue.put_nowait(_CLOSED)
-        except queue.Full:
-            if force:
-                with contextlib.suppress(queue.Empty):
-                    self._queue.get_nowait()
-                try:
-                    self._queue.put_nowait(_CLOSED)
-                except queue.Full:  # pragma: no cover - defensive
-                    logger.debug("could not publish close marker")

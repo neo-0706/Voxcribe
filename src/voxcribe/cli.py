@@ -11,6 +11,7 @@ from voxcribe.config.logging import configure_logging
 from voxcribe.config.settings import Settings, load_settings
 from voxcribe.core.audio_io import read_wav
 from voxcribe.core.harness import TranscriptionHarness
+from voxcribe.core.session import SessionStateError
 from voxcribe.transcription.engine import FasterWhisperEngine, TranscriptionError
 
 logger = logging.getLogger("voxcribe.cli")
@@ -112,10 +113,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "mic":
-            engine.load()
             harness.run(seconds=args.seconds)
             return 0
-    except (AudioError, TranscriptionError, FileNotFoundError, ValueError) as exc:
+    except (
+        AudioError,
+        TranscriptionError,
+        SessionStateError,
+        FileNotFoundError,
+        ValueError,
+    ) as exc:
         logger.error("%s", exc)
         print(f"error: {exc}", file=sys.stderr)
         return 1
