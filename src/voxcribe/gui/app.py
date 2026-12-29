@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from voxcribe.config.logging import configure_logging, default_log_file, is_frozen
@@ -18,6 +20,8 @@ from voxcribe.gui.style import STYLE_SHEET
 
 logger = logging.getLogger(__name__)
 
+_ICON_PATH = Path(__file__).resolve().parent / "assets" / "voxcribe.ico"
+
 
 def create_application(argv: list[str] | None = None) -> QApplication:
     """Return the running ``QApplication`` or create one."""
@@ -27,6 +31,10 @@ def create_application(argv: list[str] | None = None) -> QApplication:
     app = QApplication(list(argv) if argv is not None else sys.argv)
     app.setApplicationName("Voxcribe")
     app.setOrganizationName("Voxcribe")
+    if _ICON_PATH.is_file():
+        app.setWindowIcon(QIcon(str(_ICON_PATH)))
+    else:
+        logger.debug("application icon not found at %s", _ICON_PATH)
     app.setStyleSheet(STYLE_SHEET)
     return app
 
