@@ -17,6 +17,23 @@ from voxcribe.transcription.engine import FasterWhisperEngine, TranscriptionErro
 logger = logging.getLogger("voxcribe.cli")
 
 
+def _force_utf8_streams() -> None:
+    """Make console output UTF-8 so Persian text never raises an encode error.
+
+    Windows consoles and redirected pipes can default to a legacy code page
+    (cp1256, cp437, ...) that cannot encode Persian letters. ``errors=\"replace\"``
+    keeps output safe even when a stream cannot be reconfigured.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):
+            continue
+
+
 def _add_common_options(parser: argparse.ArgumentParser, *, after_command: bool) -> None:
     """Add shared options.
 
@@ -85,6 +102,7 @@ def _language_override(settings: Settings) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_streams()
     args = _build_parser().parse_args(argv)
     settings = _apply_overrides(load_settings(), args)
     configure_logging(settings.logging)
