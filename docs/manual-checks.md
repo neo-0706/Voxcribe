@@ -144,3 +144,60 @@ complete even with `max_pending_chunks=1`.
 
 Text-to-speech audio is clean and single-speaker. It is a fair basis for
 comparing settings, not for claiming real-world accuracy.
+
+## Phase 5 checks (2026-12-29)
+
+Environment: Windows 11, CPU only (no CUDA test), 16 GB RAM (about 0.8-1 GB
+free during the checks), Python 3.12.10, PyInstaller 6.22.3, `tiny` model.
+Samples: Windows text-to-speech English (10 s) and the first 22 s of a 1977
+Persian lecture from Wikimedia Commons (`Ashanee.ogg`), both 16 kHz mono PCM.
+
+### Packaged build
+
+| Check | Result |
+| --- | --- |
+| Build (one-folder, `dist\Voxcribe`) | Succeeded, about 400 MB |
+| Artifacts | `Voxcribe.exe` and `voxcribe-cli.exe` |
+| Cold start to window (first run after build) | 11.9 s |
+| Warm start to window | 2.4 s |
+| Window title | `Voxcribe - Live Speech to Text` |
+| Log file | `%LOCALAPPDATA%\Voxcribe\logs\voxcribe.log` written |
+| Close the idle window | Process exited with code 0 immediately |
+
+### Packaged recognition
+
+| Check | Result |
+| --- | --- |
+| `voxcribe-cli.exe devices` | Listed the Intel microphone array and other inputs |
+| Packaged mic capture (`mic --seconds 6`, `tiny`) | Captured audio, VAD filter ran, detected `en` at p=0.96, transcribed 4 s in 1.09 s, stopped with `chunks dropped=0` |
+| English WAV, `tiny` forced `en` | `The release check records three short sentences.` (about 10 s including model load) |
+| Persian WAV, `tiny` forced `fa` | Persian script output printed correctly after the UTF-8 fix; quality is low on this old noisy recording |
+| Persian WAV, `tiny` automatic | Detected `en` with unusable mixed-script text. Automatic detection fails on this sample with `tiny` |
+| `small` model | Could not load: `bad allocation` with under 1 GB free RAM. The error was reported as a plain message, not a crash |
+
+### Stability (source build, real `tiny` model, WAV-fed capture)
+
+| Cycle | Transcript | Stop | Incomplete | Worker threads left | Working set |
+| --- | --- | --- | --- | --- | --- |
+| Idle | - | - | - | 0 | 44 MB |
+| 1 | 102 chars | 0.0 s | False | 0 | 195 MB |
+| 2 | 102 chars | 0.1 s | False | 0 | 115 MB |
+| 3 | 102 chars | 0.0 s | False | 0 | 113 MB |
+
+Model loaded once for all three sessions. Memory settled and did not grow across
+cycles 2 and 3.
+
+### What was not verified
+
+- No second clean Windows machine was available. The packaged folder was tested
+  on the build machine only, with no reliance on the project virtual environment
+  (the exe resolves its own runtime from `_internal`), but a true clean-machine
+  check is still open.
+- The packaged window's Start and Stop buttons were not driven by a real mouse or
+  keyboard automation; the packaged microphone path was verified through the
+  packaged CLI instead.
+- Persian quality with `small` or larger models was not measured because of low
+  free memory. No mixed-language recording was tested.
+- No GPU (CUDA) run.
+- GitHub Actions workflows were written but not executed here; they run on
+  GitHub and were not yet observed green.

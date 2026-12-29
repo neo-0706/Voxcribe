@@ -245,7 +245,41 @@ def test_stop_timeout_abandons_queued_audio():
     session.stop(timeout=0.05)
 
     assert session.state is SessionState.STOPPED
-    assert 0 < engine.calls < 10
+    assert engine.calls < 10
+    assert session.incomplete_audio is True
+
+
+def test_stop_marks_abandoned_audio_as_incomplete():
+    class HangingEngine(FakeEngine):
+        def __init__(self):
+            super().__init__()
+            self.entered = threading.Event()
+            self.release = threading.Event()
+
+        def transcribe(self, audio, sample_rate, language=None, prompt=None):
+            self.entered.set()
+            self.release.wait(5)
+            return super().transcribe(audio, sample_rate, language)
+
+    engine = HangingEngine()
+    session, _, _ = make_session(engine, chunks=3)
+
+    session.start()
+    assert engine.entered.wait(5)
+    session.stop(timeout=0.05)
+
+    assert session.state is SessionState.STOPPED
+    assert session.incomplete_audio is True
+    engine.release.set()
+
+
+def test_complete_stop_is_not_marked_incomplete():
+    session, _, _ = make_session(FakeEngine(), chunks=2)
+
+    session.start()
+    session.stop()
+
+    assert session.incomplete_audio is False
 
 
 def test_queue_overflow_is_counted_and_capture_is_not_blocked():

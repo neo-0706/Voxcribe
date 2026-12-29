@@ -298,7 +298,15 @@ class GuiController(QObject):
             self._error_visible = False
             self.metrics_changed.emit(0.0, 0)
             self._set_state(AppState.IDLE)
-            self.message.emit("Stopped. The transcript is ready to copy.", False)
+            session = self._session
+            if session is not None and session.incomplete_audio:
+                self.message.emit(
+                    "Stopped, but the last queued audio was not transcribed because the "
+                    "model was too slow. A smaller model gives a faster stop.",
+                    True,
+                )
+            else:
+                self.message.emit("Stopped. The transcript is ready to copy.", False)
         elif state is SessionState.FAILED:
             self._set_pending(0)
             self._set_state(AppState.ERROR)

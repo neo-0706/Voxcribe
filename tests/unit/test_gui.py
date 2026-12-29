@@ -392,6 +392,24 @@ def test_recognition_error_keeps_recording(qtbot):
     harness.wait_state(qtbot, AppState.IDLE)
 
 
+def test_stop_warns_when_queued_audio_was_abandoned(qtbot):
+    class StubSession:
+        incomplete_audio = True
+        state = SessionState.STOPPED
+
+        def stop(self, *args, **kwargs):
+            return None
+
+    harness = Harness(qtbot)
+    harness.controller._session = StubSession()
+
+    harness.controller._handle_event(SessionStateChanged(1, SessionState.STOPPED))
+
+    message = harness.window._message_label.text().lower()
+    assert "not transcribed" in message
+    assert "smaller model" in message
+
+
 def test_late_recording_message_does_not_hide_a_recognition_error(qtbot):
     harness = Harness(qtbot)
     harness.controller._handle_event(RecognitionError(1, 0, "RuntimeError", "boom"))
