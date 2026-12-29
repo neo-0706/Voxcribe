@@ -32,7 +32,7 @@ class FakeEngine:
         if self._load_error is not None:
             raise self._load_error
 
-    def transcribe(self, audio, sample_rate, language=None):
+    def transcribe(self, audio, sample_rate, language=None, prompt=None):
         index = self.calls
         self.calls += 1
         if self._error_after is not None and index >= self._error_after:
@@ -207,7 +207,7 @@ def test_stop_without_drain_discards_pending_audio():
             self.entered = threading.Event()
             self.release = threading.Event()
 
-        def transcribe(self, audio, sample_rate, language=None):
+        def transcribe(self, audio, sample_rate, language=None, prompt=None):
             self.entered.set()
             self.release.wait(5)
             return TranscriptionResult(text="only chunk", language="en", language_probability=0.9)
@@ -234,7 +234,7 @@ def test_stop_without_drain_discards_pending_audio():
 
 def test_stop_timeout_abandons_queued_audio():
     class SlowEngine(FakeEngine):
-        def transcribe(self, audio, sample_rate, language=None):
+        def transcribe(self, audio, sample_rate, language=None, prompt=None):
             time.sleep(0.2)
             return super().transcribe(audio, sample_rate, language)
 

@@ -90,6 +90,25 @@ class TranscriptionSettings(BaseModel):
         le=10,
         description="Reliable chunks that must agree before the reported language changes.",
     )
+    context_prompt: bool = Field(
+        default=False,
+        description=(
+            "Give the model the tail of the transcript as a prompt for the next chunk. "
+            "Off by default: the measured sample showed no gain."
+        ),
+    )
+    context_prompt_chars: int = Field(
+        default=200,
+        ge=0,
+        le=2000,
+        description="Maximum characters of earlier transcript used as the chunk prompt.",
+    )
+    silence_rms_threshold: float = Field(
+        default=0.0005,
+        gt=0.0,
+        le=0.1,
+        description="Chunks quieter than this RMS value are skipped without inference.",
+    )
 
     @field_validator("language")
     @classmethod

@@ -43,6 +43,22 @@ def test_invalid_log_level_is_rejected():
         Settings(logging={"level": "loud"})
 
 
+def test_recognition_context_and_silence_defaults():
+    settings = TranscriptionSettings()
+    assert settings.context_prompt is False
+    assert settings.context_prompt_chars == 200
+    assert settings.silence_rms_threshold == pytest.approx(0.0005)
+
+
+def test_recognition_context_and_silence_are_validated():
+    with pytest.raises(ValidationError):
+        TranscriptionSettings(silence_rms_threshold=0.0)
+    with pytest.raises(ValidationError):
+        TranscriptionSettings(context_prompt_chars=-1)
+    with pytest.raises(ValidationError):
+        TranscriptionSettings(context_prompt_chars=5000)
+
+
 def test_chunk_seconds_are_bounded():
     with pytest.raises(ValidationError):
         AudioSettings(chunk_seconds=0.1)

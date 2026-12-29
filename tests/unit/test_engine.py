@@ -30,9 +30,15 @@ class FakeModel:
         self.info = info or FakeInfo()
         self.error = error
 
-    def transcribe(self, audio, language=None, beam_size=5, vad_filter=True):
+    def transcribe(self, audio, language=None, beam_size=5, vad_filter=True, initial_prompt=None):
         self.calls.append(
-            {"audio": audio, "language": language, "beam_size": beam_size, "vad_filter": vad_filter}
+            {
+                "audio": audio,
+                "language": language,
+                "beam_size": beam_size,
+                "vad_filter": vad_filter,
+                "initial_prompt": initial_prompt,
+            }
         )
         if self.error is not None:
             raise self.error
@@ -143,6 +149,44 @@ def test_inference_failure_is_wrapped():
 
     with pytest.raises(InferenceError, match="transcription failed"):
         engine.transcribe(np.full(16_000, 0.2, dtype=np.float32), 16_000)
+
+
+def test_initial_prompt_is_forwarded_as_context():
+    model = FakeModel()
+    engine, _ = make_engine(model=model)
+
+    engine.transcribe(np.full(16_000, 0.2, dtype=np.float32), 16_000, prompt="earlier sentence")
+
+    assert model.calls[0]["initial_prompt"] == "earlier sentence"
+
+
+def test_no_prompt_is_sent_as_none():
+    model = FakeModel()
+    engine, _ = make_engine(model=model)
+
+    engine.transcribe(np.full(16_000, 0.2, dtype=np.float32), 16_000)
+
+    assert model.calls[0]["initial_prompt"] is None
+
+
+def test_quiet_audio_is_skipped_without_a_model_call():
+    model = FakeModel()
+    engine, created = make_engine(model=model)
+
+    result = engine.transcribe(np.full(16_000, 0.0003, dtype=np.float32), 16_000)
+
+    assert result.is_empty
+    assert model.calls == []
+    assert created == []
+
+
+def test_silence_threshold_is_configurable():
+    model = FakeModel()
+    engine, _ = make_engine(model=model, silence_rms_threshold=0.0001)
+
+    engine.transcribe(np.full(16_000, 0.0003, dtype=np.float32), 16_000)
+
+    assert len(model.calls) == 1
 
 
 def test_integer_audio_is_accepted():

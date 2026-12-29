@@ -28,7 +28,7 @@ class FakeEngine:
     def load(self):
         self.loaded += 1
 
-    def transcribe(self, audio, sample_rate, language=None):
+    def transcribe(self, audio, sample_rate, language=None, prompt=None):
         index = self.calls
         self.calls += 1
         if index < len(self._results):

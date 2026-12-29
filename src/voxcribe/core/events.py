@@ -53,7 +53,9 @@ class TranscriptUpdate:
     ``text`` is what this chunk added after boundary de-duplication.
     ``transcript`` is the complete transcript so far. ``language`` is the
     stabilized language; ``detected_language`` is the raw model detection for
-    this chunk.
+    this chunk; ``language_certain`` is false until the language is locked.
+    ``queue_depth`` and ``backlog_seconds`` are diagnostics, separate from the
+    transcript text.
     """
 
     session_id: int
@@ -67,6 +69,9 @@ class TranscriptUpdate:
     elapsed_seconds: float = 0.0
     provisional: bool = False
     dropped_chunks: int = 0
+    language_certain: bool = False
+    queue_depth: int = 0
+    backlog_seconds: float = 0.0
 
 
 @dataclass(frozen=True)
