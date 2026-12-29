@@ -10,7 +10,7 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
-from voxcribe.config.logging import configure_logging
+from voxcribe.config.logging import configure_logging, default_log_file, is_frozen
 from voxcribe.config.settings import Settings, load_settings
 from voxcribe.gui.controller import GuiController
 from voxcribe.gui.main_window import MainWindow
@@ -40,7 +40,11 @@ def build_window(settings: Settings, controller: GuiController | None = None) ->
 def run_gui(settings: Settings | None = None, argv: list[str] | None = None) -> int:
     """Start the desktop application and block until the window closes."""
     settings = settings or load_settings()
-    configure_logging(settings.logging)
+    log_file = settings.logging.file
+    if log_file is None and is_frozen():
+        # A windowed build has no console, so keep the log in a file.
+        log_file = default_log_file()
+    configure_logging(settings.logging, file=log_file)
     app = create_application(argv)
     window = build_window(settings)
     window.show()

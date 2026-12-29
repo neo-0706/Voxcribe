@@ -128,6 +128,10 @@ class LoggingSettings(BaseModel):
 
     level: str = Field(default="INFO")
     format: Literal["text", "json"] = "text"
+    file: str | None = Field(
+        default=None,
+        description="Log file path. The desktop window writes one when packaged.",
+    )
 
     @field_validator("level")
     @classmethod
@@ -153,6 +157,15 @@ class Settings(BaseSettings):
     audio: AudioSettings = Field(default_factory=AudioSettings)
     transcription: TranscriptionSettings = Field(default_factory=TranscriptionSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
+    stop_timeout_seconds: float = Field(
+        default=30.0,
+        ge=1.0,
+        le=300.0,
+        description=(
+            "How long stopping waits for the chunk in progress. Larger models need more time; "
+            "audio still queued after this limit is not transcribed."
+        ),
+    )
 
 
 def load_settings() -> Settings:

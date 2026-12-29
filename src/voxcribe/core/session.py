@@ -87,6 +87,7 @@ class TranscriptionSession:
         self._tracker: LanguageTracker | None = None
         self._fatal_error: BaseException | None = None
         self._last_dropped_chunks = 0
+        self._incomplete_audio = False
 
     # -- state -----------------------------------------------------------------
 
@@ -124,6 +125,12 @@ class TranscriptionSession:
         with self._lock:
             return self._fatal_error
 
+    @property
+    def incomplete_audio(self) -> bool:
+        """True when a stop had to abandon audio that was still queued."""
+        with self._lock:
+            return self._incomplete_audio
+
     def subscribe(self, listener: Listener) -> Callable[[], None]:
         """Subscribe to pipeline events. Returns an unsubscribe function."""
         return self._bus.subscribe(listener)
@@ -152,6 +159,7 @@ class TranscriptionSession:
             self._session_id += 1
             session_id = self._session_id
             self._fatal_error = None
+            self._incomplete_audio = False
             self._transcript = TranscriptManager()
             self._last_dropped_chunks = 0
             self._tracker = LanguageTracker(
@@ -216,14 +224,20 @@ class TranscriptionSession:
 
     def stop(
         self,
-        timeout: float = 10.0,
+        timeout: float | None = None,
         drain: bool = True,
         reason: str = "user",
     ) -> None:
         """Stop capture, finish or discard queued audio, and join the worker.
 
+        ``timeout`` defaults to ``settings.stop_timeout_seconds``. When the
+        worker is still busy after that limit, queued audio is abandoned and
+        :attr:`incomplete_audio` becomes true.
+
         Safe to call more than once and safe to call before ``start``.
         """
+        if timeout is None:
+            timeout = self._settings.stop_timeout_seconds
         with self._lock:
             state = self._state
             if state in (SessionState.IDLE, SessionState.STOPPED):
@@ -262,13 +276,15 @@ class TranscriptionSession:
                     "recognition worker still busy after %.1fs; abandoning queued audio", timeout
                 )
                 worker.request_abort()
-                stopped = worker.join(5.0)
+                stopped = worker.join(min(5.0, max(0.1, timeout)))
             if stopped:
                 logger.debug("recognition worker stopped")
             else:
                 # Python cannot interrupt a running inference call. The thread is a
                 # daemon and exits after the current chunk.
                 logger.error("recognition worker did not stop; it exits after the current chunk")
+                with self._lock:
+                    self._incomplete_audio = True
 
         with self._lock:
             if chunker is not None:

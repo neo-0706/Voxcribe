@@ -59,6 +59,15 @@ def test_recognition_context_and_silence_are_validated():
         TranscriptionSettings(context_prompt_chars=5000)
 
 
+def test_stop_timeout_defaults_and_bounds():
+    assert Settings().stop_timeout_seconds == pytest.approx(30.0)
+    assert Settings().logging.file is None
+    with pytest.raises(ValidationError):
+        Settings(stop_timeout_seconds=0.5)
+    with pytest.raises(ValidationError):
+        Settings(stop_timeout_seconds=1000)
+
+
 def test_chunk_seconds_are_bounded():
     with pytest.raises(ValidationError):
         AudioSettings(chunk_seconds=0.1)
