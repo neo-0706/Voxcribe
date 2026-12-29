@@ -15,6 +15,7 @@ from voxcribe.core.events import (
     RecognitionError,
     SessionState,
     SessionStateChanged,
+    TranscriptUpdate,
 )
 from voxcribe.gui.controller import GuiController
 from voxcribe.gui.main_window import MainWindow
@@ -53,13 +54,15 @@ class FakeEngine:
         self._gate = gate
         self.load_calls = 0
         self.calls = 0
+        self.languages: list[str | None] = []
 
     def load(self):
         self.load_calls += 1
         if self._load_error is not None:
             raise self._load_error
 
-    def transcribe(self, audio, sample_rate, language=None):
+    def transcribe(self, audio, sample_rate, language=None, prompt=None):
+        self.languages.append(language)
         if self._gate is not None:
             self._gate.entered.set()
             self._gate.release.wait(5)
@@ -280,6 +283,100 @@ def test_model_load_failure_shows_a_friendly_error(qtbot):
     assert "model" in harness.window._message_label.text().lower()
     assert harness.captures[0].stopped
     assert harness.window.start_button.isEnabled()
+
+
+def test_settings_combos_show_the_current_configuration(qtbot):
+    harness = Harness(qtbot)
+
+    assert harness.window.model_combo.currentText() == "tiny"
+    assert harness.window.language_combo.currentData() == "auto"
+    assert harness.window.model_combo.isEnabled()
+
+
+def test_language_choice_applies_to_the_next_recording(qtbot):
+    harness = Harness(qtbot)
+    combo = harness.window.language_combo
+    combo.setCurrentIndex(combo.findData("fa"))
+    assert harness.controller.settings.transcription.language == "fa"
+
+    harness.window.start_button.click()
+    harness.wait_text(qtbot, "chunk 0")
+    harness.window.stop_button.click()
+    harness.wait_state(qtbot, AppState.IDLE)
+
+    assert harness.engine.languages == ["fa"]
+
+
+def test_settings_controls_are_disabled_while_recording(qtbot):
+    gate = Gate()
+    harness = Harness(qtbot, engine=FakeEngine(gate=gate))
+    harness.window.start_button.click()
+    assert gate.entered.wait(5)
+    qtbot.waitUntil(lambda: harness.controller.state.is_active, timeout=5000)
+
+    assert not harness.window.model_combo.isEnabled()
+    assert not harness.window.language_combo.isEnabled()
+
+    gate.release.set()
+    harness.window.stop_button.click()
+    harness.wait_state(qtbot, AppState.IDLE)
+    assert harness.window.model_combo.isEnabled()
+
+
+def test_model_change_replaces_only_an_owned_engine(qtbot):
+    controller = GuiController(make_settings())
+    window = MainWindow(controller)
+    qtbot.addWidget(window)
+    before = controller.engine
+
+    window.model_combo.setCurrentText("base")
+
+    assert controller.settings.transcription.model_size == "base"
+    assert controller.engine is not before
+    assert controller.engine.model_size == "base"
+
+
+def test_injected_engine_is_kept_after_a_model_change(qtbot):
+    harness = Harness(qtbot)
+    engine = harness.controller.engine
+
+    harness.window.model_combo.setCurrentText("base")
+
+    assert harness.controller.engine is engine
+    assert harness.controller.settings.transcription.model_size == "base"
+
+
+def test_invalid_language_setting_is_rejected():
+    controller = GuiController(make_settings())
+
+    with pytest.raises(ValueError):
+        controller.apply_recognition_settings(language="de")
+
+
+def test_delay_status_shows_backlog_and_resets(qtbot):
+    gate = Gate()
+    harness = Harness(qtbot, engine=FakeEngine(gate=gate))
+    harness.window.start_button.click()
+    assert gate.entered.wait(5)
+    qtbot.waitUntil(lambda: harness.controller.state.is_active, timeout=5000)
+
+    harness.controller._handle_event(
+        TranscriptUpdate(
+            session_id=1,
+            sequence=0,
+            text="hello",
+            transcript="hello",
+            language="en",
+            backlog_seconds=2.0,
+            queue_depth=1,
+        )
+    )
+    assert "2.0 s behind" in harness.window._delay_value.text()
+
+    gate.release.set()
+    harness.window.stop_button.click()
+    harness.wait_state(qtbot, AppState.IDLE)
+    assert harness.window._delay_value.text() == "Idle"
 
 
 def test_recognition_error_keeps_recording(qtbot):
