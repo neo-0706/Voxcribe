@@ -79,6 +79,7 @@ class GuiController(QObject):
         self._session: TranscriptionSession | None = None
         self._unsubscribe: Callable[[], None] | None = None
         self._last_error: str | None = None
+        self._error_visible = False
         self._closed = False
 
         self._pool = QThreadPool(self)
@@ -116,6 +117,7 @@ class GuiController(QObject):
         self._unsubscribe = session.subscribe(self._event_received.emit)
         self._session = session
         self._last_error = None
+        self._error_visible = False
         self._set_pending(0)
         self._language = "unknown"
         self.language_changed.emit(self._language)
@@ -128,6 +130,7 @@ class GuiController(QObject):
         if self._closed or not self._state.is_active:
             return
         self._set_pending(0)
+        self._error_visible = False
         self._set_state(AppState.STOPPING)
         self.message.emit("Stopping and finishing the last audio…", False)
         session = self._session
@@ -145,6 +148,7 @@ class GuiController(QObject):
             session.transcript.clear()
         self._language = "unknown"
         self.language_changed.emit(self._language)
+        self._error_visible = False
         self.message.emit("Transcript cleared.", False)
 
     def shutdown(self) -> None:
@@ -195,6 +199,7 @@ class GuiController(QObject):
 
     def _handle_start_failure(self, exc: object) -> None:
         self._last_error = describe_error(exc) if isinstance(exc, BaseException) else None
+        self._error_visible = True
         self._set_pending(0)
         self._set_state(AppState.ERROR)
         self.message.emit(self._last_error or GENERIC_START_ERROR, True)
@@ -216,11 +221,13 @@ class GuiController(QObject):
                 )
         elif isinstance(event, RecognitionError):
             self._set_pending(max(0, self._pending_chunks - 1))
+            self._error_visible = True
             self.message.emit(
                 "One part of the audio could not be recognized. Recording continues.", True
             )
         elif isinstance(event, SessionError):
             self._last_error = describe_event_error(event.error_type, event.message)
+            self._error_visible = True
             self.message.emit(self._last_error, True)
 
     def _handle_state(self, event: SessionStateChanged) -> None:
@@ -229,11 +236,13 @@ class GuiController(QObject):
             self._set_state(AppState.INITIALIZING)
         elif state is SessionState.RUNNING:
             self._set_state(AppState.PROCESSING if self._pending_chunks > 0 else AppState.RECORDING)
-            self.message.emit("Recording. Speak now.", False)
+            if not self._error_visible:
+                self.message.emit("Recording. Speak now.", False)
         elif state is SessionState.STOPPING:
             self._set_state(AppState.STOPPING)
         elif state is SessionState.STOPPED:
             self._set_pending(0)
+            self._error_visible = False
             self._set_state(AppState.IDLE)
             self.message.emit("Stopped. The transcript is ready to copy.", False)
         elif state is SessionState.FAILED:

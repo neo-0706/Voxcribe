@@ -12,7 +12,11 @@ from PySide6.QtWidgets import QMessageBox
 
 from voxcribe.audio.capture import DeviceError
 from voxcribe.config.settings import AudioSettings, Settings
-from voxcribe.core.events import SessionState
+from voxcribe.core.events import (
+    RecognitionError,
+    SessionState,
+    SessionStateChanged,
+)
 from voxcribe.gui.controller import GuiController
 from voxcribe.gui.main_window import MainWindow
 from voxcribe.gui.messages import describe_error, describe_event_error
@@ -294,6 +298,14 @@ def test_recognition_error_keeps_recording(qtbot):
     assert harness.controller.state.is_active
     harness.window.stop_button.click()
     harness.wait_state(qtbot, AppState.IDLE)
+
+
+def test_late_recording_message_does_not_hide_a_recognition_error(qtbot):
+    harness = Harness(qtbot)
+    harness.controller._handle_event(RecognitionError(1, 0, "RuntimeError", "boom"))
+    harness.controller._handle_event(SessionStateChanged(1, SessionState.RUNNING))
+
+    assert "could not be recognized" in harness.window._message_label.text().lower()
 
 
 def test_close_stops_recording_and_releases_capture(qtbot):
