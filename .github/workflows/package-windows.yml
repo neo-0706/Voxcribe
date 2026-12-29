@@ -1,0 +1,59 @@
+name: Package Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build one-folder package
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the project and build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,build]"
+
+      - name: Lint and test before packaging
+        run: |
+          python -m ruff check .
+          python -m ruff format --check .
+          python -m pytest -ra
+
+      - name: Build the package
+        run: python -m PyInstaller --noconfirm --clean packaging/voxcribe.spec
+
+      - name: Smoke check the executable
+        run: |
+          if (-not (Test-Path "dist\Voxcribe\Voxcribe.exe")) { throw "Voxcribe.exe was not built" }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $process = Start-Process -FilePath "dist\Voxcribe\Voxcribe.exe" -PassThru
+          Start-Sleep -Seconds 8
+          if ($process.HasExited) { throw "Voxcribe.exe exited during startup with code $($process.ExitCode)" }
+          Stop-Process -Id $process.Id -Force
+          Write-Host "Voxcribe.exe started and stayed open"
+        shell: pwsh
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Voxcribe-windows
+          path: dist/Voxcribe
+          if-no-files-found: error
+          retention-days: 14
